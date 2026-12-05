@@ -12,16 +12,25 @@ from __future__ import annotations
 
 import logging
 
-import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
-from src import config
-from src.config import (ID_COL, MODEL_CATEGORICAL, MODEL_FEATURES, MODEL_NUMERIC, RAW_PATH, RAW_COLUMNS,
-                        START_DATE, TARGET, TIME_COL, TRAIN_END_DAY, VALID_END_DAY)
+from src.config import (
+    ID_COL,
+    MODEL_CATEGORICAL,
+    MODEL_FEATURES,
+    MODEL_NUMERIC,
+    RAW_COLUMNS,
+    RAW_PATH,
+    START_DATE,
+    TARGET,
+    TIME_COL,
+    TRAIN_END_DAY,
+    VALID_END_DAY,
+)
 from src.features import add_velocity_features, derive_features
 
 log = logging.getLogger(__name__)
@@ -92,7 +101,7 @@ def describe_split(train, valid, test) -> list[dict]:
         rows.append({
             "partition": name,
             "dates": f"{pd.to_datetime(part[TIME_COL]).min():%Y-%m-%d} to {pd.to_datetime(part[TIME_COL]).max():%Y-%m-%d}",
-            "rows": int(len(part)),
+            "rows": len(part),
             "cards": int(part["customer_id"].nunique()),
             "frauds": int(part[TARGET].sum()),
             "fraud_rate": round(float(part[TARGET].mean()), 5),

@@ -50,9 +50,7 @@ def _payloads(df: pd.DataFrame, n: int) -> list[dict]:
                 clean[k] = None
             elif k == TIME_COL:
                 clean[k] = pd.Timestamp(v).isoformat()
-            elif k in ("is_international", "device_new", "txn_count_1h", "txn_count_24h"):
-                clean[k] = int(v)
-            elif k == "account_age_days" and v is not None:
+            elif k in ("is_international", "device_new", "txn_count_1h", "txn_count_24h") or k == "account_age_days" and v is not None:
                 clean[k] = int(v)
             else:
                 clean[k] = v

@@ -51,7 +51,7 @@ def run_suite() -> dict:
             if r.status_code == 200:
                 j = r.json()
                 entry.update({"scorer": j["scorer"], "decision": j["decision"],
-                              "fraud_probability": round(j["fraud_probability"], 4), "warnings": j["warnings"]})
+                              "risk_score": round(j["risk_score"], 4), "warnings": j["warnings"]})
             else:
                 entry["validation_errors"] = [str(e["loc"][-1]) for e in r.json().get("detail", [])][:5]
             results.append(entry)
@@ -61,7 +61,7 @@ def run_suite() -> dict:
         r = client.post("/predict", json=BASE).json()
         results.append({"scenario": "model_outage", "expected": "200 / fallback_heuristic",
                         "status_code": 200, "scorer": r["scorer"], "decision": r["decision"],
-                        "fraud_probability": round(r["fraud_probability"], 4),
+                        "risk_score": round(r["risk_score"], 4),
                         "note": "ML scorer raises; rule engine answers"})
         scorer.force_heuristic_failure = True
         r2 = client.post("/predict", json=BASE)

@@ -17,7 +17,7 @@ from scipy import stats
 
 from src.config import CATEGORY_VALUES
 
-NUMERIC_MONITORED = ["amount", "account_age_days", "txn_count_1h", "txn_count_24h",
+NUMERIC_MONITORED = ["amount", "txn_count_1h", "txn_count_24h",
                      "amount_mean_30d", "seconds_since_last_txn"]
 CATEGORICAL_MONITORED = ["merchant_category", "channel"]
 PSI_WARN, PSI_ALERT, KS_P_ALERT = 0.10, 0.25, 0.01
@@ -47,6 +47,8 @@ def build_reference_stats(reference: pd.DataFrame, seed: int = 0) -> dict:
             "missing_rate": float(x.isna().mean()),
             "sample": sample.round(4).tolist(),
         }
+    valid_age = reference["account_age_days"].dropna()
+    out["new_account_share"] = float((valid_age < 90).mean())
     for col in CATEGORICAL_MONITORED:
         cats = CATEGORY_VALUES[col]
         props = reference[col].value_counts(normalize=True).reindex(cats, fill_value=0.0)
@@ -105,6 +107,14 @@ def drift_report(reference: dict, current: pd.DataFrame) -> pd.DataFrame:
                      "ks_p": np.nan, "missing_rate_ref": round(ref["missing_rate"], 4),
                      "missing_rate_cur": round(float(current[col].isna().mean()), 4),
                      "status": _status(psi, None)})
+    ages = current["account_age_days"].dropna()
+    baseline = reference["new_account_share"]
+    share = float((ages < 90).mean()) if len(ages) else np.nan
+    delta = abs(share - baseline)
+    rows.append({"feature": "new_account_share", "type": "share", "psi": np.nan, "ks_stat": np.nan,
+                     "ks_p": np.nan, "reference_share": baseline, "current_share": share,
+                     "status": "ALERT" if pd.isna(share) or delta >= .05 else
+                            "WARNING" if delta >= .02 else "OK"})
     return pd.DataFrame(rows)
 
 

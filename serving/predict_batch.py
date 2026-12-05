@@ -39,14 +39,14 @@ def run(input_path: str, output_path: str, chunk_size: int = 50_000, scorer: Fra
         valid = errs.eq("")
         out = pd.DataFrame({
             ID_COL: chunk[ID_COL].values,
-            "fraud_probability": pd.NA, "fraud_flag": pd.NA, "decision": "",
+            "risk_score": pd.NA, "fraud_flag": pd.NA, "decision": "",
             "scorer": "", "status": "invalid", "error": errs.values,
         }, index=chunk.index)
         if valid.any():
             good = normalized.loc[valid]
             proba, scorer_name, warns = scorer.score(good)
             flags = scorer.flags(proba, scorer_name)
-            out.loc[valid, "fraud_probability"] = proba.round(6)
+            out.loc[valid, "risk_score"] = proba.round(6)
             out.loc[valid, "fraud_flag"] = flags
             out.loc[valid, "decision"] = scorer.decisions(flags, scorer_name)
             out.loc[valid, "scorer"] = scorer_name
@@ -85,8 +85,8 @@ def main(argv=None):
     try:
         run(args.input, args.output, args.chunk_size)
         return 0
-    except Exception as exc:
-        log.exception("Batch run failed: %s", exc)
+    except Exception:
+        log.exception("Batch run failed")
         return 1
 
 

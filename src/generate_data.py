@@ -13,8 +13,7 @@ import numpy as np
 import pandas as pd
 
 from src import config
-from src.config import HIGH_RISK_CATEGORIES, N_DAYS, START_DATE, RANDOM_STATE
-
+from src.config import HIGH_RISK_CATEGORIES, N_DAYS, RANDOM_STATE, START_DATE
 
 INTERCEPT = -7.4  # calibrated so the overall fraud rate is about 0.6%
 

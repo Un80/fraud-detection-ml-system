@@ -16,7 +16,7 @@ import json
 import logging
 import platform
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import joblib
 import numpy as np
@@ -27,7 +27,13 @@ from sklearn.metrics import average_precision_score
 
 from src import config
 from src.baselines import PriorBaseline, heuristic_score
-from src.data_pipeline import describe_split, fit_preprocessor, load_transactions, temporal_split, xy
+from src.data_pipeline import (
+    describe_split,
+    fit_preprocessor,
+    load_transactions,
+    temporal_split,
+    xy,
+)
 from src.evaluate import compute_metrics, select_threshold_cost
 from src.monitoring import build_reference_stats, save_reference
 
@@ -100,7 +106,7 @@ def main():
     ref = build_reference_stats(train)
     meta = {
         "model_version": f"{MODEL_VERSION}-{champion_name}",
-        "trained_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "trained_at_utc": datetime.now(UTC).isoformat(timespec="seconds"),
         "champion_selection": {k: round(v["pr_auc"], 4) for k, v in candidates.items()},
         "champion": champion_name,
         "challenger": challenger_name,

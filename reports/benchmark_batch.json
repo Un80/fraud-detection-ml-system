@@ -2,18 +2,18 @@
   "vectorised_scoring": [
     {
       "batch_size": 1000,
-      "median_seconds": 0.0123,
-      "records_per_second": 81111.2
+      "median_seconds": 0.0121,
+      "records_per_second": 82792.5
     },
     {
       "batch_size": 10000,
-      "median_seconds": 0.0241,
-      "records_per_second": 415087.4
+      "median_seconds": 0.0255,
+      "records_per_second": 391622.1
     },
     {
       "batch_size": 50000,
-      "median_seconds": 0.1059,
-      "records_per_second": 472147.3
+      "median_seconds": 0.0988,
+      "records_per_second": 506141.0
     }
   ],
   "end_to_end_cli": {
@@ -22,8 +22,8 @@
     "scored": 50579,
     "invalid": 0,
     "flagged": 478,
-    "elapsed_seconds": 1.364,
-    "records_per_second": 37074.5,
-    "output": "/tmp/tmp.Uj8zuWi5rb/fraud-detection-ml-system/data/processed/test_scored.csv"
+    "elapsed_seconds": 1.241,
+    "records_per_second": 40757.9,
+    "output": "/workspace/scratch/12f6e4432f13/work/data/processed/test_scored.csv"
   }
 }

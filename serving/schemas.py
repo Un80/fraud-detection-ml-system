@@ -15,12 +15,11 @@ ACCEPT : missing optional history fields (imputed, flagged), merchant categories
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal, Optional
+from typing import Literal
 
 import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from src.config import CUSTOMER_COL, ID_COL, TIME_COL
 
 class TransactionRequest(BaseModel):
     """One card transaction plus the history features supplied by the upstream feature service."""
@@ -30,21 +29,21 @@ class TransactionRequest(BaseModel):
     timestamp: datetime = Field(..., examples=["2025-05-03T14:22:10"])
     customer_id: str = Field(..., min_length=1, max_length=64, examples=["C00042"])
     amount: float = Field(..., gt=0, le=1_000_000, examples=[129.99])
-    merchant_category: Optional[str] = Field(None, max_length=40, examples=["electronics"])
+    merchant_category: str | None = Field(None, max_length=40, examples=["electronics"])
     channel: str = Field(..., min_length=1, max_length=20, examples=["online"])
     is_international: int = Field(..., ge=0, le=1)
     device_new: int = Field(..., ge=0, le=1)
     txn_count_1h: int = Field(..., ge=0, le=10_000)
     txn_count_24h: int = Field(..., ge=0, le=100_000)
-    account_age_days: Optional[int] = Field(None, ge=0, le=40_000)
-    amount_mean_30d: Optional[float] = Field(None, ge=0, le=1_000_000)
-    seconds_since_last_txn: Optional[float] = Field(None, ge=0, le=31_536_000)
+    account_age_days: int | None = Field(None, ge=0, le=40_000)
+    amount_mean_30d: float | None = Field(None, ge=0, le=1_000_000)
+    seconds_since_last_txn: float | None = Field(None, ge=0, le=31_536_000)
 
 
 class FraudResponse(BaseModel):
     model_config = {"protected_namespaces": ()}
     transaction_id: str
-    fraud_probability: float = Field(..., ge=0.0, le=1.0)
+    risk_score: float = Field(..., ge=0.0, le=1.0)
     fraud_flag: Literal[0, 1]
     decision: Literal["approve", "step_up_verification", "flag_for_review"]
     threshold: float

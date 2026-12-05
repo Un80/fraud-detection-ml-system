@@ -66,13 +66,13 @@ class FraudScorer:
         warnings = self.data_warnings(df)
         try:
             return self._model_proba(df), "model", warnings
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - isolate scorer failure at the fallback boundary
             log.warning("Model scoring failed (%s); using rule fallback", exc)
         try:
             if self.force_heuristic_failure:
                 raise RuntimeError("rule engine unavailable")
             return heuristic_score(df), "fallback_heuristic", warnings
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - isolate scorer failure at the fallback boundary
             log.error("Rule fallback failed (%s); using prior (fail-safe review)", exc)
             return np.full(len(df), self.prior), "fallback_prior", warnings
 

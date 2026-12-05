@@ -1,457 +1,525 @@
-"""Build the consolidated assignment PDF from the project's own outputs.
-
-    python -m report.build_report --student-id 2025em1200069 --student-name "Tanu Kumari" \
-        --repo-url https://github.com/Un80/fraud-detection-ml-system
-
-Every number is read from artifacts/ or reports/ (and the sample request is scored live), so the PDF
-matches the code that produced it.
-"""
-from __future__ import annotations
+"""Rebuild the consolidated report from the archived evidence files."""
 
 import argparse
 import json
-import re
-from datetime import date
 from pathlib import Path
+from xml.sax.saxutils import escape
 
-import pandas as pd
 from reportlab.lib import colors
-from reportlab.lib.enums import TA_CENTER
 from reportlab.lib.pagesizes import A4
-from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
-from reportlab.lib.units import cm
-from reportlab.platypus import (Image, KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table,
-                                TableStyle)
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.platypus import (
+    Image,
+    PageBreak,
+    Paragraph,
+    SimpleDocTemplate,
+    Spacer,
+    Table,
+    TableStyle,
+)
 
-from report.figures import architecture
+from report.figures import architecture, weekly
 from src import config
 
 REP = config.REPORT_DIR
-FIG = REP / "figures"
-
-
-def _load(p):
-    return json.loads(Path(p).read_text())
-
-
-def _styles():
-    base = getSampleStyleSheet()
-    return {
-        "title": ParagraphStyle("title", parent=base["Title"], fontSize=20, leading=24, spaceAfter=10),
-        "sub": ParagraphStyle("sub", parent=base["Normal"], fontSize=11, alignment=TA_CENTER, leading=15),
-        "h1": ParagraphStyle("h1", parent=base["Heading1"], fontSize=14, spaceBefore=10, spaceAfter=6,
-                             textColor=colors.HexColor("#1e3a8a"), keepWithNext=1),
-        "body": ParagraphStyle("body", parent=base["Normal"], fontSize=9.2, leading=12.6, spaceAfter=5),
-        "small": ParagraphStyle("small", parent=base["Normal"], fontSize=7.6, leading=9.5,
-                                textColor=colors.HexColor("#444")),
-        "cell": ParagraphStyle("cell", parent=base["Normal"], fontSize=7.6, leading=9.3),
-        "cellb": ParagraphStyle("cellb", parent=base["Normal"], fontSize=7.6, leading=9.3, fontName="Helvetica-Bold"),
-    }
-
-
-def tbl(rows, widths, S, header=True):
-    data = [[Paragraph(str(c), S["cellb"] if (header and i == 0) else S["cell"]) for c in row]
-            for i, row in enumerate(rows)]
-    t = Table(data, colWidths=widths, repeatRows=1 if header else 0)
-    st = [("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#9ca3af")), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-          ("TOPPADDING", (0, 0), (-1, -1), 2.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 2.5)]
-    if header:
-        st.append(("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e0e7ff")))
-    t.setStyle(TableStyle(st))
-    return t
-
-
-def _live_example():
-    """Score the sample request with the real trained model so the report shows a real response."""
-    from serving.inference import FraudScorer
-    rec = _load(ROOT_EX / "one_request.json")
-    s = FraudScorer().load()
-    df = pd.DataFrame([rec])
-    proba, scorer_name, warns = s.score(df)
-    flags = s.flags(proba, scorer_name)
-    return {"transaction_id": rec["transaction_id"], "fraud_probability": round(float(proba[0]), 4),
-            "fraud_flag": int(flags[0]), "decision": str(s.decisions(flags, scorer_name)[0]),
-            "threshold": round(s.threshold, 6), "scorer": scorer_name, "model_version": s.model_version,
-            "warnings": warns[0]}
-
-
-ROOT_EX = config.ROOT / "examples"
 
 
 def build(student_id, student_name, repo_url, out_path: Path):
-    S = _styles()
-    meta = _load(config.METADATA_PATH)
-    test = _load(REP / "metrics_test.json")
-    rob = _load(REP / "robustness.json")
-    bapi = _load(REP / "benchmark_api.json")
-    bbat = _load(REP / "benchmark_batch.json")
-    drift = pd.read_csv(REP / "drift_monthly.csv")
-    n_tests = sum(len(re.findall(r"^def test_", p.read_text(), re.M)) for p in (config.ROOT / "tests").glob("test_*.py"))
-    FIG.mkdir(parents=True, exist_ok=True)
-    architecture(FIG / "architecture.png")
-    example = _live_example()
+    def read(name):
+        return json.loads((REP / name).read_text())
 
-    champ = meta["champion"]
-    champ_row = test[next(k for k in test if test[k]["role"] == "champion")]
-    cm_ = champ_row["confusion_matrix"]
-    thr = meta["decision_threshold"]
-    vm = meta["validation_metrics"]
-    W = A4[0] - 4 * cm
-    story, add = [], None
-    add = story.append
+    meta = json.loads(config.METADATA_PATH.read_text())
+    exp = read("experiments.json")
+    metrics = read("metrics_test.json")
+    champ = metrics[meta["champion"]]
+    rule = metrics["Heuristic rule"]
+    serial = read("benchmark_api.json")
+    batch = read("benchmark_batch.json")["end_to_end_cli"]
+    loads = read("concurrent.json")
+    ci = exp["ci"]
+    cal = exp["calibration"]
+    story = []
+    width = 482
 
-    # ------------------------------------------------------------ title page
-    add(Spacer(1, 2.0 * cm))
-    add(Paragraph("BITS Pilani - Work Integrated Learning Programmes (WILP)", S["sub"]))
-    add(Paragraph("MSc / Post-Graduate / Executive ML Model Engineering", S["sub"]))
-    add(Spacer(1, 1.1 * cm))
-    add(Paragraph("Design &amp; Build a Mini Production ML System", S["title"]))
-    add(Paragraph("<b>Option B: Financial Transaction Fraud Detection</b> (extreme class imbalance, real-time scoring)", S["sub"]))
-    add(Paragraph("Leakage-free temporal preprocessing, cost-sensitive modelling, FastAPI and batch serving, "
-                  "latency and throughput profiling, robustness testing, drift monitoring and fallback logic", S["sub"]))
-    add(Spacer(1, 0.9 * cm))
-    add(tbl([
-        ["Student name", student_name],
-        ["Roll number", student_id],
-        ["Course", "ML Model Engineering - Course Assignment (20 marks)"],
-        ["Code repository", f'<a href="{repo_url}" color="#1d4ed8"><u>{repo_url}</u></a>'],
-        ["Model version", meta["model_version"]],
-        ["Report date", date.today().isoformat()],
-    ], [4.2 * cm, W - 4.2 * cm], S, header=False))
-    add(Spacer(1, 0.6 * cm))
-    add(Paragraph("<b>Executive summary.</b> The held-out test covers " 
-                  f"{sum(cm_.values()):,} simulated payments. At the validation-selected threshold, the model caught "
-                  f"{cm_['tp']} frauds, missed {cm_['fn']}, and sent {cm_['fp']} legitimate payments to verification. "
-                  f"Estimated cost fell from {test['Prior (dummy)']['expected_cost_per_1000_txn']:.0f} to "
-                  f"{champ_row['expected_cost_per_1000_txn']:.0f} units per 1,000 payments under the stated cost assumptions.", S["body"]))
-    add(Paragraph("<b>Data disclosure.</b> The build environment could not download a public fraud dataset (Kaggle "
-                  "or IEEE-CIS), so the data is a reproducible synthetic card-transaction dataset generated by "
-                  "<font face='Courier'>src/generate_data.py</font> (seed 42). It has the shape of a real feed: one "
-                  "row per transaction, a rare binary label (about 0.6%), skewed amounts, missing values and "
-                  "compromised-card bursts. Absolute metric values will differ on real data. Section 7 covers this.",
-                  S["body"]))
-    add(PageBreak())
+    def para(s, sz=11, leading=15, color="#183347", font="Helvetica"):
+        return Paragraph(
+            str(s),
+            ParagraphStyle(
+                "p",
+                fontName=font,
+                fontSize=sz,
+                leading=leading,
+                textColor=colors.HexColor(color),
+            ),
+        )
 
-    # ------------------------------------------------------------ 1
-    add(Paragraph("1. Problem Formulation, Scope &amp; Inputs", S["h1"]))
-    add(Paragraph("<b>Business objective.</b> Stop card fraud at authorisation without blocking genuine customers. "
-                  "Each transaction is scored for fraud risk; the top-risk transactions go to step-up verification "
-                  "(one-time password or 3-D Secure) and the rest are approved. Each missed fraud costs the bank the "
-                  "lost amount plus fees, while each false alarm costs a verification step and some customer friction.",
-                  S["body"]))
-    add(Paragraph("<b>Target.</b> <font face='Courier'>is_fraud</font> is 1 when the transaction was later confirmed as "
-                  "fraud in an operational setting. In this experiment the generator samples that binary outcome. The unit is one card transaction.", S["body"]))
-    add(tbl([
-        ["Input field", "Type", "Meaning", "Expected effect on fraud risk"],
-        ["amount", "numeric", "transaction amount", "high amounts raise risk (log scale)"],
-        ["merchant_category", "categorical", "10 categories, incl. gift cards and online gaming", "high-risk categories raise risk"],
-        ["channel", "categorical", "online / pos / atm", "online raises risk"],
-        ["is_international", "binary", "foreign-currency or foreign-country transaction", "raises risk"],
-        ["device_new", "binary", "first use of this device for the card", "raises risk"],
-        ["timestamp", "datetime", "cyclic hour, weekday index, night flag", "night-time raises risk"],
-        ["account_age_days", "numeric", "age of the card account", "new accounts (under 90 days) raise risk"],
-        ["txn_count_1h / 24h", "numeric", "earlier transactions on the card in the last hour / day", "bursts indicate compromise"],
-        ["amount_mean_30d", "numeric", "card's mean amount over the previous 30 days", "amount relative to normal spending"],
-        ["seconds_since_last_txn", "numeric", "time since the previous transaction on the card", "very short gaps raise risk"],
-    ], [3.4 * cm, 2.2 * cm, 5.3 * cm, W - 10.9 * cm], S))
-    add(Spacer(1, 5))
-    add(Paragraph("<b>Serving paradigm: hybrid.</b> The <b>online path</b> returns a decision for a single transaction "
-                  "during authorisation, with a per-request scoring budget of 50 ms and a p95 SLO of 100 ms. The "
-                  "<b>batch path</b> rescores the day's posted transactions overnight for case management and for "
-                  "back-testing thresholds. Both use one validation contract and one scorer.", S["body"]))
-    add(Paragraph(f"<b>Metric justification.</b> Fraud is {meta['train_fraud_rate']:.2%} of training rows. Accuracy "
-                  f"would be {1 - meta['train_fraud_rate']:.1%} for a model that approves everything, so it is not used. The primary metric is "
-                  "<b>PR-AUC</b>. This is computed as average precision and measures how well the model ranks fraud at the top of the list. ROC-AUC is "
-                  "reported as a secondary ranking measure. Recall at precision of at least 0.50 describes a "
-                  "separate point on the precision-recall curve. "
-                  "<b>Expected cost per 1,000 transactions</b> uses the business costs and is the quantity the threshold "
-                  "minimises. <b>F1-macro</b> covers both classes, and the <b>Brier score</b> checks probability calibration.",
-                  S["body"]))
+    def p(s):
+        story.extend([para(s), Spacer(1, 8)])
 
-    # ------------------------------------------------------------ 2
-    add(Paragraph("2. Data Ingestion, Partitioning &amp; Leakage Safeguards", S["h1"]))
-    add(Paragraph("<b>2.1 Dataset.</b> About 304,000 transactions over 180 days, from 5,000 cards. Roughly 0.6% are "
-                  "fraud. Three quality issues are deliberate: missing <font face='Courier'>account_age_days</font> "
-                  "(about 1.5%), missing <font face='Courier'>merchant_category</font> (about 0.5%), and bursts of 25 "
-                  "transactions on about 3% of cards (compromised cards). The loader checks required columns, parses "
-                  "timestamps and rejects duplicate transaction IDs.", S["body"]))
-    add(Paragraph("<b>2.2 Partitioning.</b> Fraud patterns change over time, so the split is by calendar day, not at "
-                  "random. Training covers days 0 to 119, validation days 120 to 149 and test days 150 to 179. "
-                  "Every choice (champion, hyper-parameters, threshold) is made on validation data. The test set is "
-                  "used once, in <font face='Courier'>src/evaluate.py</font>.", S["body"]))
-    rows = [["Partition", "Dates", "Transactions", "Cards", "Frauds", "Fraud rate"]]
-    for sp in meta["splits"]:
-        rows.append([sp["partition"], sp["dates"], f"{sp['rows']:,}", f"{sp['cards']:,}",
-                     f"{sp['frauds']:,}", f"{sp['fraud_rate']:.3%}"])
-    add(tbl(rows, [2.6 * cm, 4.6 * cm, 2.6 * cm, 2.0 * cm, 2.0 * cm, 2.6 * cm], S))
-    add(Spacer(1, 5))
-    add(Paragraph("<b>2.3 Causal history features.</b> The four velocity features are the most important design choice. "
-                  "Each row sees only earlier transactions on the same card, found with a binary search over that "
-                  "card's time-ordered history. This is an explicit leakage check, not just a convention: "
-                  "<font face='Courier'>tests/test_pipeline.py</font> alters later transactions and confirms that "
-                  "earlier features do not change. In production the upstream feature service computes the same values "
-                  "from its transaction store.", S["body"]))
-    add(Paragraph("<b>2.4 Leakage safeguards, summary.</b> (i) Velocity features look only backwards in time. "
-                  "(ii) The temporal split is asserted to have no overlap. (iii) Imputers, the scaler and the one-hot "
-                  "encoder are fitted on training rows only, and the test checks that the scaler mean equals the "
-                  "training mean. (iv) Unseen categories are encoded as all zeros. (v) The drift reference comes from "
-                  "training rows only.", S["body"]))
+    def h(s):
+        story.extend([para(s, 14, 19, "#006d64", "Helvetica-Bold"), Spacer(1, 5)])
 
-    # ------------------------------------------------------------ 3
-    add(Paragraph("3. Preprocessing, Baseline &amp; Model Engineering", S["h1"]))
-    add(Paragraph(f"<b>3.1 Preprocessing.</b> Numeric features are median-imputed (with a missing-value indicator) and "
-                  f"standardised. Categorical features get an 'unknown' fill and one-hot encoding, with "
-                  f"<font face='Courier'>handle_unknown='ignore'</font>. The result is "
-                  f"{len(meta['transformed_feature_names'])} model inputs. The fitted pipeline is serialized as "
-                  f"<font face='Courier'>artifacts/preprocessing_pipeline.joblib</font>.", S["body"]))
-    add(Paragraph("<b>3.2 Baselines.</b> <b>Prior</b> flags nobody and scores everyone at the base rate. The "
-                  "<b>heuristic rule</b> scores transactions from fraud signals (international, new device, night, "
-                  "high-risk category, new account, and amount), and it is also the first fallback tier. The "
-                  "<b>balanced logistic regression</b> is an interpretable linear model.", S["body"]))
-    cs = meta["champion_selection"]
-    hp = meta["hyperparameter_search"]
-    add(Paragraph(f"<b>3.3 Model selection and imbalance handling.</b> Imbalance is handled with class-weighted loss "
-                  f"(<font face='Courier'>class_weight='balanced'</font>) and a cost-based threshold. Oversampling is not "
-                  f"used. Two candidates were compared on validation PR-AUC. One is the balanced logistic regression "
-                  f"({cs['logistic_regression_balanced']:.4f}). The other is a histogram gradient-boosting model with an "
-                  f"8-point grid (learning rate, leaf count, L2), which scored between "
-                  f"{min(r['valid_pr_auc'] for r in hp):.4f} and {max(r['valid_pr_auc'] for r in hp):.4f}. The "
-                  f"<b>{meta['champion'].replace('_', ' ')}</b> model was selected by the "
-                  f"pre-defined rule. The generator's risk is close to linear in the log-odds, which explains why the "
-                  f"simpler model is competitive.", S["body"]))
-    add(Paragraph(f"<b>3.4 Threshold policy.</b> The threshold minimises expected cost over the tested cut-offs on <i>validation</i> data, with a "
-                  f"missed fraud costing {meta['cost_assumptions']['false_negative']:g} and a false alarm "
-                  f"{meta['cost_assumptions']['false_positive']:g}. The chosen threshold is <b>{thr:.4f}</b>. On "
-                  f"validation it gives precision {vm['precision']:.3f} and recall {vm['recall']:.3f}, with "
-                  f"expected cost {vm['expected_cost_per_1000_txn']:.0f} per 1,000 transactions.", S["body"]))
-    rows = [["Model (test, days 150-179)", "Role", "Thr.", "PR-AUC", "ROC-AUC", "Recall", "Recall @ P 0.50",
-             "F1 macro", "Cost/1k txn", "Brier"]]
-    for name, r in test.items():
-        rows.append([name.replace("_", " "), r["role"], f"{r['threshold']:.3f}", f"{r['pr_auc']:.3f}",
-                     f"{r['roc_auc']:.3f}", f"{r['recall']:.3f}",
-                     f"{r['recall_at_precision_0_5']:.3f}" if r["recall_at_precision_0_5"] is not None else "n/a",
-                     f"{r['f1_macro']:.3f}", f"{r['expected_cost_per_1000_txn']:.0f}", f"{r['brier']:.4f}"])
-    add(Paragraph("<b>Table 3.1 - Test-set results.</b> Learned-model thresholds were selected on a validation quantile grid. The "
-                  "prior and the rule are shown at their fixed thresholds.", S["small"]))
-    add(tbl(rows, [3.1 * cm, 2.0 * cm, 1.1 * cm, 1.5 * cm, 1.5 * cm, 1.4 * cm, 1.9 * cm, 1.4 * cm, 1.6 * cm, 1.5 * cm], S))
-    add(Spacer(1, 5))
-    prior_row, rule_row = test["Prior (dummy)"], test["Heuristic rule"]
-    add(Paragraph(f"<b>Reading the results.</b> The champion reaches test PR-AUC {champ_row['pr_auc']:.3f}, against "
-                  f"{prior_row['pr_auc']:.4f} for the prior and {rule_row['pr_auc']:.3f} for the rule. At the cost-optimal "
-                  f"threshold it flags {cm_['tp'] + cm_['fp']:,} test transactions. Of those, {cm_['tp']} are fraud "
-                  f"({champ_row['precision']:.1%}), and it catches {champ_row['recall']:.1%} of the "
-                  f"{cm_['tp'] + cm_['fn']} frauds in the window. Expected cost falls from "
-                  f"{prior_row['expected_cost_per_1000_txn']:.0f} to {champ_row['expected_cost_per_1000_txn']:.0f} per 1,000 "
-                  f"transactions. Recall at precision 0.50 is {champ_row['recall_at_precision_0_5']:.1%}, which shows that the "
-                  f"model is most useful as a ranked list with a cost-driven cut-off, not as a high-precision alarm. "
-                  f"The champion has a higher Brier score than the prior. Class weighting changes the scale of the scores. "
-                  f"Treat each output as a risk score until its calibration has been validated.", S["body"]))
-    fig_row = [Image(str(REP / "pr_curves_test.png"), width=8.2 * cm, height=6.2 * cm),
-               Image(str(REP / "confusion_test.png"), width=6.0 * cm, height=5.4 * cm)]
-    ft = Table([fig_row], colWidths=[8.6 * cm, W - 8.6 * cm])
-    ft.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
-    add(KeepTogether([ft, Paragraph("<b>Figure 3.1</b> - Precision-recall curves on the test set (log scale; left). "
-                                    "Confusion matrix of the champion at its cost-optimal threshold (right).", S["small"])]))
-    add(Paragraph("<b>3.5 Artifact serialization.</b> <font face='Courier'>artifacts/</font> holds the fitted "
-                  "preprocessing pipeline, the champion, the challenger, the logistic baseline, "
-                  "<font face='Courier'>reference_feature_stats.json</font> (drift reference, and the 99.9th percentile "
-                  "of amount) and <font face='Courier'>model_metadata.json</font> (version, hyper-parameters, threshold "
-                  "and its policy, cost assumptions, splits, validation metrics, library versions).", S["body"]))
-    # ------------------------------------------------------------ 4
-    add(Paragraph("4. Production System Architecture &amp; Inference Implementation", S["h1"]))
-    add(Image(str(FIG / "architecture.png"), width=W, height=W * 0.61))
-    add(Paragraph("<b>Figure 4.1</b> - Offline training writes artifacts that both serving paths load. Monitoring "
-                  "observes both paths and the training reference.", S["small"]))
-    add(Spacer(1, 5))
-    add(Paragraph("<b>4.1 Online path.</b> <font face='Courier'>serving/app.py</font> provides "
-                  "<font face='Courier'>GET /health</font>, <font face='Courier'>POST /predict</font> (one transaction), "
-                  "<font face='Courier'>POST /predict_batch</font> (up to 1,000 transactions) and "
-                  "<font face='Courier'>GET /metrics</font> (error, fallback, slow-request and decision counters, and "
-                  "rolling p95 scoring time). Requests are validated by Pydantic models with "
-                  "<font face='Courier'>extra='forbid'</font>, so an unexpected field such as a card number is "
-                  "rejected. Wrong types, impossible values and missing required fields return HTTP 422 naming the field. "
-                  "Missing history and unseen categories are accepted, and every response lists its warnings.", S["body"]))
-    add(Paragraph("<b>4.2 Batch path.</b> <font face='Courier'>serving/predict_batch.py</font> reads a CSV, validates "
-                  "every row with the same rules as the API, scores the valid rows in vectorised chunks, and writes "
-                  "each transaction ID with its score, flag, decision and status. Invalid rows are written with a "
-                  f"reason. In the test run, {bbat['end_to_end_cli']['scored']:,} of "
-                  f"{bbat['end_to_end_cli']['input_rows']:,} rows were scored, and {bbat['end_to_end_cli']['flagged']} were "
-                  "flagged. The run logs its status to stdout and to <font face='Courier'>logs/batch.log</font>.", S["body"]))
-    add(Paragraph("<b>4.3 Packaging.</b> <font face='Courier'>requirements.txt</font> pins every dependency. The "
-                  "<font face='Courier'>Makefile</font> provides one-command targets, the README gives curl and CLI examples, "
-                  "and a <font face='Courier'>Dockerfile</font> is included as an optional container build.", S["body"]))
-    add(Paragraph("<b>4.4 Real response for the sample request</b> (scored live when this report was built, "
-                  "<font face='Courier'>examples/one_request.json</font>):", S["body"]))
-    add(tbl([["Field", "Value"]] + [[k, str(v)] for k, v in example.items()], [4.0 * cm, W - 4.0 * cm], S))
+    def page(tag, title):
+        if story:
+            story.append(PageBreak())
+        if tag:
+            story.extend(
+                [para(tag.upper(), 9, 12, "#007568", "Helvetica-Bold"), Spacer(1, 8)]
+            )
+        story.extend([para(title, 26, 31, "#153449", "Helvetica-Bold"), Spacer(1, 13)])
 
-    # ------------------------------------------------------------ 5
-    add(Paragraph("5. Operational Analysis, Profiling &amp; Drift Monitoring", S["h1"]))
-    lat = bapi["latency_ms"]
-    add(Paragraph(f"<b>5.1 Online latency.</b> Measured with <font face='Courier'>serving/benchmark.py</font>: "
-                  f"{bapi['requests']:,} sequential HTTP requests (JSON in and out) to a local uvicorn process after "
-                  f"{bapi['warmup_requests']} warm-up requests, on the build machine. Errors: {bapi['errors']} "
-                  f"({bapi['error_rate']:.2%}). The percentile table is measured, not estimated.", S["body"]))
-    add(tbl([["p50 (ms)", "p95 (ms)", "p99 (ms)", "mean (ms)", "max (ms)", "throughput (sequential)"],
-             [f"{lat['p50']:.2f}", f"{lat['p95']:.2f}", f"{lat['p99']:.2f}", f"{lat['mean']:.2f}",
-              f"{lat['max']:.2f}", f"{bapi['throughput_rps']:.1f} req/s"]],
-            [2.4 * cm, 2.4 * cm, 2.4 * cm, 2.4 * cm, 2.4 * cm, W - 12.0 * cm], S))
-    add(Spacer(1, 4))
-    add(Paragraph(f"The maximum round-trip time was {lat['max']:.2f} ms. The 50 ms slow counter measures only "
-                  "internal scoring. The HTTP timings include transport and response handling. "
-                  "These sequential measurements cover a single worker; concurrent capacity remains unmeasured.", S["body"]))
-    add(Paragraph("<b>5.2 Batch throughput.</b> Vectorised scoring is timed at three batch sizes (median of three repeats). "
-                  "An end-to-end CLI run on the full test partition includes CSV reading, validation and writing.",
-                  S["body"]))
-    rows = [["Batch size", "Median time (s)", "Records / second"]]
-    for r in bbat["vectorised_scoring"]:
-        rows.append([f"{r['batch_size']:,}", f"{r['median_seconds']:.4f}", f"{r['records_per_second']:,.0f}"])
-    e2e = bbat["end_to_end_cli"]
-    rows.append([f"{e2e['input_rows']:,} (CLI, end-to-end)", f"{e2e['elapsed_seconds']:.3f}",
-                 f"{e2e['records_per_second']:,.0f}"])
-    add(tbl(rows, [6.0 * cm, 4.0 * cm, 4.0 * cm], S))
-    add(Spacer(1, 4))
-    add(Paragraph("<b>5.3 Robustness and edge cases.</b> A fixed suite runs through the real application "
-                  "(<font face='Courier'>serving/robustness.py</font>), including injected outages of the model and the rule engine.",
-                  S["body"]))
-    rrows = [["Scenario", "Expected", "HTTP", "Scorer", "Decision / behaviour"]]
-    for sc in rob["scenarios"]:
-        if sc["status_code"] == 200:
-            beh = sc.get("decision", "")
-            if sc.get("warnings"):
-                beh += " | " + "; ".join(sc["warnings"])[:105]
-        else:
-            beh = ("rejected: " + ", ".join(sc.get("validation_errors", []))) if sc.get("validation_errors") else sc.get("note", "")
-        rrows.append([sc["scenario"], sc["expected"], str(sc["status_code"]), sc.get("scorer", "-"), beh])
-    add(tbl(rrows, [3.6 * cm, 3.6 * cm, 1.3 * cm, 2.6 * cm, W - 11.1 * cm], S))
-    add(Spacer(1, 4))
-    add(Paragraph("<b>Edge-case findings.</b> Impossible values (negative amounts, malformed timestamps, out-of-range "
-                  "flags, extra fields) are rejected before any scoring. Missing history and unseen categories are "
-                  "scored with imputation or all-zero encoding and flagged. An amount above the training 99.9th percentile "
-                  "is scored, because it is valid, and the warning lets an analyst review it. The batch CLI isolates "
-                  "bad rows, while the online batch endpoint is all-or-nothing, which is deliberate: a partial "
-                  "authorisation response is harder to reconcile.", S["body"]))
+    def table(head, rows, parts):
+        cells = [
+            [
+                para(
+                    c,
+                    9,
+                    12,
+                    "#ffffff" if i == 0 else "#183347",
+                    "Helvetica-Bold" if i == 0 else "Helvetica",
+                )
+                for c in row
+            ]
+            for i, row in enumerate([head, *rows])
+        ]
+        tab = Table(
+            cells,
+            colWidths=[width * x / sum(parts) for x in parts],
+            hAlign="LEFT",
+            repeatRows=1,
+        )
+        tab.setStyle(
+            TableStyle(
+                [
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#174756")),
+                    (
+                        "ROWBACKGROUNDS",
+                        (0, 1),
+                        (-1, -1),
+                        [colors.white, colors.HexColor("#eef5f4")],
+                    ),
+                    ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                    ("TOPPADDING", (0, 0), (-1, -1), 4),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                ]
+            )
+        )
+        story.extend([tab, Spacer(1, 9)])
 
-    piv = drift.pivot(index="feature", columns="month", values="psi")
-    add(Paragraph("<b>5.4 Feature drift.</b> <font face='Courier'>src/monitoring.py</font> compares each raw input "
-                  "with the training reference, using PSI over 10 quantile bins and a KS test. The table shows monthly "
-                  "PSI for validation (May) and test (June). PSI of 0.10 or more is WARNING. PSI of 0.25 or more is ALERT. "
-                  "A KS result alerts only when the shift is also at least 0.05 in size, because with about 50,000 rows "
-                  "per window the significance test flags trivially small shifts.", S["body"]))
-    rows = [["Feature (PSI)"] + list(piv.columns)]
-    for f in piv.index:
-        rows.append([f] + [f"{piv.loc[f, c]:.3f}" for c in piv.columns])
-    add(tbl(rows, [5.2 * cm] + [(W - 5.2 * cm) / len(piv.columns)] * len(piv.columns), S))
-    add(Spacer(1, 4))
-    add(Paragraph("<b>Interpretation.</b> Transaction amounts, velocity counts and merchant mix are stable. Two features "
-                  "show growing PSI, and both are structural rather than data faults. <b>account_age_days</b> rises by "
-                  "one day per calendar day, so a fixed training window drifts by construction. <b>amount_mean_30d</b> and "
-                  "<b>seconds_since_last_txn</b> are empty for a card's first days, and that share falls as history "
-                  "accumulates. A production monitor should therefore compare age and history against the reference "
-                  "period, or use the share of populated history, and should not page on these two features alone.",
-                  S["body"]))
-    add(Paragraph("<b>5.5 Monitoring blueprint.</b> Fraud labels arrive late, because chargebacks can take weeks. The "
-                  "plan therefore separates immediate signals from label-delayed ones.", S["body"]))
-    add(tbl([
-        ["Category", "Metric", "Threshold", "Action"],
-        ["Feature drift", "PSI per raw input vs training reference (daily on scored traffic)",
-         "WARNING 0.10; ALERT 0.25, or KS p &lt; 0.01 with KS stat at least 0.05",
-         "WARNING: review. ALERT on two consecutive days: review retraining"],
-        ["Decision mix", "Share of step-up decisions per day", "more than 2x the validation flag rate",
-         "Check upstream feed and rule changes"],
-        ["Data quality", "Missing rate per field; invalid-row share in batch runs", "invalid rows above 1%; missing rate up by 2 points",
-         "Block batch publish; notify data owner"],
-        ["Model performance (delayed)", "PR-AUC and recall on each labelled week, after chargeback labels mature",
-         "PR-AUC down more than 10% vs champion validation value",
-         "Trigger retrain; promote only if validation beats champion"],
-        ["Service latency", "p95 and p99 per endpoint; rolling p95 from /metrics", "p95 above 100 ms for 10 minutes",
-         "Page on-call; scale replicas"],
-        ["Service errors", "5xx rate from /metrics", "above 1% over 5 minutes", "Page on-call; check fallback use"],
-        ["Fallback and budget", "Share of predictions with scorer != model; share over the 50 ms budget",
-         "fallback above 5%; over-budget above 2%", "Investigate artifact or dependency fault before the next batch"],
-    ], [3.0 * cm, 5.0 * cm, 4.2 * cm, W - 12.2 * cm], S))
-    add(Paragraph("<b>Retraining policy.</b> Retrain on sustained feature drift (two ALERT days), on a fall in delayed "
-                  "PR-AUC, or on a monthly schedule, whichever comes first. The new model uses the same leak-free "
-                  "procedure and is promoted only if it beats the champion on validation data. A reviewer approves it.",
-                  S["body"]))
-    add(Paragraph("<b>5.6 Fallback and reliability.</b> Scoring degrades in three tiers. The scorer name is returned with every "
-                  "decision, so downstream systems know which tier answered.", S["body"]))
-    add(tbl([
-        ["Tier", "When used", "Output", "Decision rule"],
-        ["1. model", "default", f"calibrated-ranking probability from the champion", f"flag if probability &gt;= {thr:.4f}; else approve"],
-        ["2. fallback_heuristic", "ML scorer raises or is unavailable", "rule score (0.02 to 0.60)",
-         f"flag if rule score &gt;= {meta['heuristic_threshold']:.2f}; else approve"],
-        ["3. fallback_prior", "ML and rule both fail", "training base rate (constant)",
-         "flag_for_review for every transaction (fail-safe)"],
-    ], [3.2 * cm, 4.4 * cm, 4.6 * cm, W - 12.2 * cm], S))
-    add(Paragraph("Each tier is tested by injecting the failure (<font face='Courier'>tests/test_inference.py</font> and "
-                  "<font face='Courier'>serving/robustness.py</font>). A failed tier never produces an HTTP 5xx: the "
-                  "service answers with the next tier's result, and a 503 with a clear message is only the final guard for "
-                  "unexpected exceptions.", S["body"]))
-    add(PageBreak())
+    def img(path, w, hgt):
+        story.extend([Image(str(path), width=w, height=hgt), Spacer(1, 5)])
 
-    # ------------------------------------------------------------ 6
-    add(Paragraph("6. Code Repository &amp; Reproducibility", S["h1"]))
-    add(Paragraph(f'<b>Project repository:</b> <a href="{repo_url}" color="#1d4ed8"><u>{repo_url}</u></a>', S["body"]))
-    add(Paragraph("The project package contains all source code, the reproducible run commands in its README, and the pinned "
-                  "dependencies in <font face='Courier'>requirements.txt</font>. The dataset is regenerated "
-                  "deterministically (seed 42), so a clean clone can regenerate the dataset and refit the models. Benchmark times depend on the machine and its load.", S["body"]))
-    add(tbl([
-        ["Step", "Command", "Output"],
-        ["Install", "pip install -r requirements.txt", "pinned environment"],
-        ["Data", "make data", "data/raw/transactions.csv"],
-        ["Train", "make train", "artifacts/ (pipeline, champion, challenger, baseline, metadata, drift reference)"],
-        ["Evaluate", "make evaluate", "reports/metrics_test.json, PR and confusion plots, drift tables"],
-        ["Test", "make test", "Schema, pipeline and serving tests"],
-        ["Robustness", "make robustness", "reports/robustness.json"],
-        ["Serve", "uvicorn serving.app:app --port 8000", "/health, /predict, /predict_batch, /metrics"],
-        ["Batch", "python -m serving.predict_batch --input ... --output ...", "scored CSV and run log"],
-        ["Profile", "python -m serving.benchmark --mode api|batch", "reports/benchmark_*.json"],
-        ["Report", "make report STUDENT_ID=... STUDENT_NAME=... REPO_URL=...", "this PDF"],
-    ], [2.4 * cm, 7.4 * cm, W - 9.8 * cm], S))
-    add(Spacer(1, 5))
-    add(tbl([
-        ["Path", "Purpose"],
-        ["README.md, requirements.txt, Makefile, Dockerfile, pytest.ini", "documentation, pinned dependencies, one-command workflow"],
-        ["data/, artifacts/, reports/", "dataset (regenerated), serialized models, metrics, plots, drift and benchmarks"],
-        ["src/", "config, generator, causal features, data pipeline, baselines, training, evaluation, monitoring"],
-        ["serving/", "validation schemas, scorer with fallbacks, FastAPI app, batch CLI, benchmark, robustness suite"],
-        ["tests/", "leakage and causality, schema, inference and fallback tests"],
-        ["docs/", "architecture decisions and GitHub setup guide"],
-        ["report/", "builds this PDF from the outputs above"],
-    ], [6.4 * cm, W - 6.4 * cm], S))
+    link = f'<link href="{escape(repo_url)}" color="#006c80"><u>{escape(repo_url)}</u></link>'
+    figs = REP / "figures"
+    figs.mkdir(exist_ok=True)
+    architecture(figs / "architecture.png")
+    weekly(figs / "weekly_fraud.png", exp["weeks"])
+    page("", "Design &amp; Build a Mini Production ML System")
+    h("Financial transaction fraud detection")
+    p(
+        f"{escape(student_name)}  |  {escape(student_id)}  |  Machine Learning Model Engineering"
+    )
+    p(link)
+    h("Executive summary")
+    p(
+        f"The system sends high-risk payments to verification. In 50,579 held-out simulated transactions, the model caught 88 of 276 frauds and flagged 390 genuine payments. At assumed costs of 150 units per missed fraud and 15 per false alert, loss fell from 818.52 to {champ['expected_cost_per_1000_txn']:.2f} units per 1,000 transactions."
+    )
+    p(
+        f"One local worker completed 1,000 sequential requests with p95 of {serial['latency_ms']['p95']:.1f} ms. With 50 concurrent clients, p95 reached {loads[-1]['p95']:,.0f} ms. The current worker cannot meet the 100 ms target across these loads."
+    )
+    h("Key decisions")
+    table(
+        ["Decision", "Reason"],
+        [
+            [
+                "Use time-ordered partitions",
+                "At authorisation, only earlier transactions can inform a decision.",
+            ],
+            [
+                "Choose thresholds by validation cost",
+                "A missed fraud carries ten times the assumed cost of a false alert.",
+            ],
+            [
+                "Keep the validation-selected release",
+                "Later calibration and imbalance experiments are challenger evidence for a future release.",
+            ],
+        ],
+        [1, 1.8],
+    )
+    h("Contents")
+    p(
+        "1. Problem and data · p. 2<br/>2. Leakage audit and model selection · p. 3<br/>3. Cost, calibration and interpretation · pp. 4–5<br/>4. Production system and API contract · p. 6<br/>5. Load, drift and reliability · pp. 7–8<br/>6. Repository and reproduction · p. 9"
+    )
+    page("01 / Problem and data", "What can be known at authorisation?")
+    p(
+        "For transaction t, x(t) contains the amount, merchant category, channel, international and new-device flags, account age and timestamp. H(t) contains same-card transactions strictly earlier than t. The target y(t) is a binary fraud outcome. A live system would learn this from matured chargebacks; the generator supplies the experimental label."
+    )
+    h("Decision rule")
+    p(
+        "The model returns risk score s(t) = f(x(t), H(t)). Send a payment to verification when s(t) ≥ τ. Choose τ on validation to minimise 1,000 × [150 FN(τ) + 15 FP(τ)] / N over 2,001 quantile grid points. N is the number of validation transactions. The score is the class-weighted logistic output."
+    )
+    h("Why use a simulator?")
+    p(
+        "The experiment needs card identifiers, event order and repeat activity to test velocity features, cold starts and controlled shifts. A seeded generator makes those conditions replayable without exposing customer records. Its fraud mechanism uses some of the same signals the model learns. Results therefore establish engineering behaviour on this feed. A bank would need an independent, labelled transaction feed before estimating deployment performance."
+    )
+    table(
+        ["Partition", "Forecast-time order", "Payments", "Frauds", "Fraud rate"],
+        [
+            [
+                s["partition"].title(),
+                s["dates"],
+                f"{s['rows']:,}",
+                s["frauds"],
+                f"{100 * s['frauds'] / s['rows']:.3f}%",
+            ]
+            for s in meta["splits"]
+        ],
+        [0.9, 1.9, 1, 0.8, 0.9],
+    )
+    img(figs / "weekly_fraud.png", 440, 112)
+    p(
+        "Each point uses that week's actual denominator. A random stratified split would mix later events into training and conceal time variation. Repeated cards can cross partitions because the serving task includes returning customers."
+    )
+    page("02 / Leakage and model development", "From raw payments to a ranked queue")
+    table(
+        ["Risk", "Where", "Safeguard", "Evidence in tests/test_pipeline.py"],
+        [
+            [
+                "Future spending",
+                "Velocity windows",
+                "Use only earlier events for that card.",
+                "test_future_rows_do_not_change_past_features",
+            ],
+            [
+                "Equal timestamps",
+                "Simultaneous events",
+                "Exclude all same-time observations.",
+                "test_equal_timestamps_cannot_see_each_other",
+            ],
+            [
+                "Time overlap",
+                "Dataset partition",
+                "Assert the maximum timestamp precedes the next partition.",
+                "test_temporal_split_has_no_time_overlap",
+            ],
+            [
+                "Preprocessing leakage",
+                "Imputer and scaler",
+                "Fit the transformation on training rows only.",
+                "test_preprocessor_fitted_on_train_only",
+            ],
+            [
+                "Unknown merchants",
+                "Serving encoder",
+                "Ignore unseen categories during one-hot encoding.",
+                "test_unseen_category_encodes_all_zero",
+            ],
+        ],
+        [0.9, 1, 1.6, 2],
+    )
+    p(
+        "Past counts over 1 h and 24 h identify bursts. A 30-day mean supplies the amount comparison, while time since the last payment distinguishes rapid reuse. Training computes these from the ordered feed. The API expects the upstream payment system to supply the history fields at the event time."
+    )
+    h("Selection and imbalance ablation")
+    p(
+        "Numeric fields use training medians, missing indicators and scaling. Categorical fields use constant imputation and one-hot encoding. Two class-balanced candidates competed on validation average precision (AP): logistic regression scored 0.2162; the best of eight histogram boosting settings scored 0.1801."
+    )
+    table(
+        ["Logistic training treatment", "Validation AP"],
+        [[k, f"{v:.4f}"] for k, v in exp["ablation"].items()],
+        [2, 1],
+    )
+    p(
+        "The unweighted model ranked best in this follow-up. The weighted release therefore has no demonstrated ranking advantage over the unweighted challenger. The original release and threshold remain frozen for the reported test. A future promotion needs a new forward window and its own cost comparison."
+    )
+    page("03 / Held-out evaluation", "How much does the decision cost?")
+    table(
+        ["Scorer", "AP", "ROC AUC", "Precision", "Recall", "Cost / 1k"],
+        [
+            [
+                n,
+                f"{r['pr_auc']:.4f}",
+                f"{r['roc_auc']:.3f}",
+                f"{r['precision']:.3f}",
+                f"{r['recall']:.3f}",
+                f"{r['expected_cost_per_1000_txn']:.2f}",
+            ]
+            for n, r in zip(
+                ["Constant prior", "Heuristic", "Weighted logistic", "Boosted trees"],
+                metrics.values(),
+            )
+        ],
+        [1.6, 0.8, 1, 1, 1, 1.1],
+    )
+    p(
+        "At τ = 0.927654, the champion produced 88 true positives, 390 false positives, 188 false negatives and 49,913 true negatives. Macro F1 was 0.614. Recall at precision ≥ 0.50 reached 0.130 on the test ranking curve. The deployed cost-based policy instead achieved 0.184 precision."
+    )
+    table(
+        [
+            "Miss : false alert",
+            "Validation cut-off",
+            "Test FP",
+            "Test FN",
+            "Test cost / 1k",
+        ],
+        [
+            [f"{r}:1", f"{t:.4f}", fp, fn, f"{c:,.2f}"]
+            for r, t, fp, fn, c in exp["cost"]
+        ],
+        [1.2, 1.25, 1, 1, 1.3],
+    )
+    p(
+        "Each row fixes false-alert cost at 15, retunes the cut-off on validation, then prices the untouched test decisions at that ratio. Raising the ratio from 5 to 50 saves 93 additional frauds but adds 1,870 false alerts. Costs across rows use different prices."
+    )
+    h("Uncertainty")
+    p(
+        f"Using 1,000 seeded bootstrap samples of whole test days, the 95% percentile interval for AP was {ci[0][0]:.3f}–{ci[0][1]:.3f}, and for recall it was {ci[1][0]:.1%}–{ci[1][1]:.1%}. The operating threshold stays fixed. Blocks preserve dependence within each day; the 30-day test cannot establish uncertainty across seasons."
+    )
+    img(REP / "pr_curves_test.png", 263, 188)
+    page(
+        "03 / Calibration and interpretation", "Can the score be read as a probability?"
+    )
+    p(
+        "Class weighting changes the scale of the logistic output. A separate Platt model fits fraud labels against the champion's raw decision function on validation. The original test was used only for the comparison. The online decision retains its original score and cut-off."
+    )
+    table(
+        ["Test Brier score (lower is better)", "Value"],
+        [
+            ["Constant prior", f"{metrics['Prior (dummy)']['brier']:.6f}"],
+            ["Weighted raw score", f"{cal['raw']:.6f}"],
+            ["Validation-fitted Platt mapping", f"{cal['platt']:.6f}"],
+        ],
+        [2, 1],
+    )
+    img(REP / "reliability.png", 320, 198)
+    p(
+        "Each dot represents one equal-count test bin. The dashed diagonal indicates agreement between mean predicted value and observed fraud fraction. The monotone mapping improves probability quality while preserving rank order."
+    )
+    h("What moved the score?")
+    table(
+        ["Merchant indicator", "Coefficient", "Merchant indicator", "Coefficient"],
+        [
+            [
+                exp["coef"][i][0].removeprefix("merchant_category_"),
+                f"{exp['coef'][i][1]:+.3f}",
+                exp["coef"][i + 3][0].removeprefix("merchant_category_"),
+                f"{exp['coef'][i + 3][1]:+.3f}",
+            ]
+            for i in range(3)
+        ],
+        [1.4, 1, 1.4, 1],
+    )
+    p(
+        "These are the six largest absolute fitted coefficients. Holding other inputs fixed, switching the merchant category from grocery to online gaming adds about 1.61 to the model's log-odds score. The generator assigns risk by merchant type, so this pattern has a known simulation origin."
+    )
+    page("04 / Serving", "One scoring implementation, two interfaces")
+    img(figs / "architecture.png", width, 140)
+    p(
+        "Training exports the preprocessing pipeline, fitted estimator, threshold and metadata. Both serving paths load the versioned files and call the same scorer. CSV inputs use the API's Pydantic schema and preserve row-level validation errors."
+    )
+    table(
+        ["Contract", "Fields and behaviour"],
+        [
+            [
+                "Required request",
+                "transaction_id, timestamp, customer_id, amount, channel, is_international, device_new, txn_count_1h and txn_count_24h.",
+            ],
+            [
+                "Optional request",
+                "merchant_category, account_age_days, amount_mean_30d and seconds_since_last_txn. Missing history is handled during preprocessing.",
+            ],
+            [
+                "Prediction response",
+                "transaction_id, risk_score, fraud_flag, decision, threshold, scorer, model_version and warnings. Clients should use decision to route a payment.",
+            ],
+            [
+                "Endpoints",
+                "GET /health and /metrics; POST /predict for one payment, /predict_batch for up to 1,000 records. Interactive contract at /docs.",
+            ],
+        ],
+        [1, 3],
+    )
+    table(
+        ["HTTP", "Condition", "Caller action"],
+        [
+            [
+                "200",
+                "Model scored successfully.",
+                "Use decision and retain the model version.",
+            ],
+            [
+                "200",
+                "Model failed; heuristic or prior answered.",
+                "Record scorer. A prior fallback always requests manual review.",
+            ],
+            [
+                "422",
+                "Malformed input, invalid range or extra field.",
+                "Correct the named field before retrying.",
+            ],
+            [
+                "503",
+                "Unexpected server exception escaped the scoring path.",
+                "Retry according to the caller policy and alert on sustained errors.",
+            ],
+        ],
+        [0.65, 2, 2],
+    )
+    p(
+        "The robustness suite exercises missing fields, unknown merchants, outliers, malformed input, model outage and rule outage. In batch mode, valid rows can score alongside invalid rows; an invalid record in the online batch rejects that request."
+    )
+    page("05 / Production evaluation", "When does the service miss its target?")
+    a = serial["latency_ms"]
+    table(
+        ["Clients", "Timed calls", "p50 ms", "p95 ms", "p99 ms", "Success/s", "Errors"],
+        [
+            [
+                1,
+                serial["requests"],
+                a["p50"],
+                a["p95"],
+                a["p99"],
+                serial["throughput_rps"],
+                serial["errors"],
+            ],
+            *[
+                [
+                    r["clients"],
+                    r["requests"],
+                    f"{r['p50']:.1f}",
+                    f"{r['p95']:.1f}",
+                    f"{r['p99']:.1f}",
+                    f"{r['successful_rps']:.1f}",
+                    r["errors"],
+                ]
+                for r in loads
+            ],
+        ],
+        [1, 1.25, 1, 1, 1, 1.15, 0.8],
+    )
+    p(
+        "Local HTTP, one Uvicorn worker. The sequential run uses 50 warm-ups. Concurrent runs use the same 500 held-out payloads, one warm-up per client and independent closed-loop senders. Percentiles include waiting, HTTP, validation and inference. These are host-specific measurements under shared machine load."
+    )
+    p(
+        f"At 25 clients throughput was {loads[1]['successful_rps']:.1f} successful requests/s. At 50 it was {loads[2]['successful_rps']:.1f}, while p95 nearly doubled. Additional clients increased queueing. The 100 ms round-trip target held only for the measured single-client case. More replicas need a separate load test."
+    )
+    p(
+        f"The batch CLI processed {batch['scored']:,} records in {batch['elapsed_seconds']:.3f} s ({batch['records_per_second']:,.0f}/s), including CSV I/O and schema validation. Its nightly use case amortises model work across many payments."
+    )
+    h("Cost of service degradation")
+    p(
+        f"The rule fallback had AP {rule['pr_auc']:.4f} and cost {rule['expected_cost_per_1000_txn']:.2f} per 1,000 payments against {champ['pr_auc']:.4f} and {champ['expected_cost_per_1000_txn']:.2f} for the model. This adds {rule['expected_cost_per_1000_txn'] - champ['expected_cost_per_1000_txn']:.2f} assumed loss units per 1,000. The prior fallback sends all transactions for review; that operational decision differs from the constant-prior evaluation baseline."
+    )
+    table(
+        ["Signal", "Initial threshold", "Response"],
+        [
+            [
+                "Service",
+                "p95 >100 ms for 10 min; 5xx >1% for 5 min",
+                "Page on-call; inspect worker saturation and deployment.",
+            ],
+            [
+                "Fallback / data quality",
+                "Fallback share >5%; invalid rows >1%",
+                "Check artifacts, schema and upstream data.",
+            ],
+            [
+                "Mature labels",
+                "Weekly AP down >10% relative to validation",
+                "Review fraud mix and cost; forward-test a challenger before promotion.",
+            ],
+        ],
+        [1, 1.5, 2],
+    )
+    page("05 / Monitoring experiments", "Can monitoring detect a known change?")
+    table(
+        ["Change applied", "Measure", "Control", "Injected", "Status"],
+        [
+            [
+                exp["injections"][i][0],
+                "Age-share Δ" if i == 4 else "PSI",
+                f"{exp['injections'][i][2]:.4f}",
+                f"{exp['injections'][i + 1][2]:.4f}",
+                exp["injections"][i + 1][3],
+            ]
+            for i in (0, 2, 4)
+        ],
+        [1.55, 1, 0.9, 0.9, 0.9],
+    )
+    p(
+        "Each scenario changes one feature family in a copy of the test data. Amounts rise 50%; a seeded 30% of merchants become gift-card merchants; recorded ages drop by 365 days with a zero floor. PSI compares the injected distribution with the training reference. Warning starts at 0.10 and alert at 0.25. A KS effect ≥0.05 with p <0.01 can also trigger an alert, which explains the amount result."
+    )
+    p(
+        "Age monitoring now uses the transaction share from known-age accounts under 90 days. An absolute change of 2 percentage points warns and 5 points alerts. Monitor missing ages separately. Even this share depends on the rate at which new accounts enter the feed."
+    )
+    h("Concept drift with unchanged inputs")
+    table(
+        ["Test day range", "Frauds", "Original AP", "Changed-label AP"],
+        [
+            [f"{d}–{min(d + 6, 30)}", n, f"{a:.3f}", f"{b:.3f}"]
+            for d, _, n, a, b in exp["concept"]
+        ],
+        [1.4, 0.8, 1.2, 1.3],
+    )
+    p(
+        "From test day 15, half the positive labels in each block move to previously genuine grocery payments. Features, predictions and prevalence stay fixed. The paired AP decline measures the model's sensitivity to a new fraud pattern. The final two-day block has only 17 frauds. This is a simulated intervention, not a claim about historical market behaviour."
+    )
+    p(
+        "For live monitoring, join matured outcomes to stored transaction IDs and model versions. Review repeated feature alerts on two daily windows. Check label maturity and revisions before retraining. Keep the prior artifact for rollback and obtain operational review before promoting a challenger."
+    )
+    page("06 / Repository and reproduction", "Reproduce the evidence")
+    p(link)
+    p(
+        "Python 3.12.16 on Linux. Run from the repository root. The training data is generated locally with seed 42. README.md gives the environment setup and a sample request. The reference run contains 303,938 synthetic transactions from 5,000 possible cards over 180 days."
+    )
+    table(
+        ["Purpose", "Command"],
+        [
+            ["Install", "python -m pip install -r requirements.lock"],
+            ["Generate and train", "make data train"],
+            [
+                "Experiment and evaluate",
+                "python -m src.experiments<br/>make evaluate robustness",
+            ],
+            ["Validate", "ruff check .<br/>make test"],
+            ["Serve (first terminal)", "make serve"],
+            [
+                "Benchmark (second terminal)",
+                "make benchmark<br/>python -m serving.load_test",
+            ],
+            ["Build report", "make report"],
+        ],
+        [1, 2.1],
+    )
+    h("Where to look")
+    p(
+        "src/ contains the generator, leakage safeguards, training code and statistical experiments. serving/ contains request models, the shared scorer, API, CSV driver and load tests. artifacts/ holds the fitted pipeline, models and training reference. reports/ holds raw metrics, calibration parameters, stress-test results and figures."
+    )
+    h("Scope and limitations")
+    p(
+        "Cost units are assumptions; real losses vary with transaction value and customer friction. Card-history availability and label-delay behaviour are simplified. The confidence intervals condition on this simulator and fitted release. A prospective evaluation with real transactions, measured intervention costs and a representative deployment is necessary before financial use."
+    )
 
-    # ------------------------------------------------------------ 7
-    add(Paragraph("7. Conclusions, Limitations and Future Work", S["h1"]))
-    add(Paragraph("The system takes a fraud problem from formulation to a monitored service. Causal history features, a "
-                  "temporal split and validation-only decisions keep the test estimate honest. The model's ranking clearly "
-                  "beats the prior and the rule, and the cost-based threshold reduces expected loss. Both serving paths "
-                  "share one validation contract, latency is measured with percentiles, and each failure degrades to a "
-                  "documented fallback instead of an error.", S["body"]))
-    add(Paragraph("<b>Limitations.</b> (i) The dataset is synthetic, so absolute values will differ on real fraud data; "
-                  "deployment requires separate validation on observed transactions. (ii) The costs (150 per missed fraud, 15 per "
-                  "false alarm) are assumptions, and the threshold depends on them. (iii) Latency was measured on one "
-                  "build machine with a single worker. (iv) Class weighting distorts probability calibration, so the "
-                  "threshold is set on the cost of decisions, not on calibrated probabilities. (v) Velocity features in "
-                  "the online request are supplied by an upstream service that this project only simulates. (vi) The "
-                  "rule fallback is a heuristic, not a calibrated model.", S["body"]))
-    add(Paragraph("<b>Future work.</b> Calibrate the champion (Platt or isotonic scaling) and recompute the cost threshold; "
-                  "add a real feature store for the history features; run a champion-challenger shadow deployment; add "
-                  "authentication and rate limiting; and schedule drift and delayed-label jobs that write to a dashboard.",
-                  S["body"]))
+    def footer(canvas, doc):
+        canvas.setFont("Helvetica", 8)
+        canvas.setFillColor(colors.HexColor("#46616d"))
+        canvas.drawString(
+            52,
+            30,
+            f"{student_name}  /  {student_id}     •     Machine Learning Model Engineering",
+        )
+        canvas.drawRightString(A4[0] - 52, 30, str(doc.page))
 
-    def _footer(canvas, doc):
-        canvas.saveState()
-        canvas.setFont("Helvetica", 7.5)
-        canvas.setFillColor(colors.HexColor("#555"))
-        canvas.drawString(2 * cm, 1.2 * cm, f"MLME Assignment - {student_name} ({student_id}) - Option B: Fraud Detection")
-        canvas.drawRightString(A4[0] - 2 * cm, 1.2 * cm, f"Page {doc.page}")
-        canvas.restoreState()
-
-    doc = SimpleDocTemplate(str(out_path), pagesize=A4, leftMargin=2 * cm, rightMargin=2 * cm,
-                            topMargin=1.8 * cm, bottomMargin=2 * cm,
-                            title="Card Fraud Detection - Mini Production ML System", author=student_name,
-                            subject="MLME Course Assignment")
-    doc.build(story, onFirstPage=_footer, onLaterPages=_footer)
+    SimpleDocTemplate(
+        str(out_path),
+        pagesize=A4,
+        leftMargin=50,
+        rightMargin=50,
+        topMargin=45,
+        bottomMargin=48,
+        author=student_name,
+        title="Design & Build a Mini Production ML System",
+    ).build(story, onFirstPage=footer, onLaterPages=footer)
     return out_path
 
 
@@ -459,9 +527,14 @@ def main(argv=None):
     p = argparse.ArgumentParser(description="Build the assignment PDF report")
     p.add_argument("--student-id", default="2025em1200069")
     p.add_argument("--student-name", default="Tanu Kumari")
-    p.add_argument("--repo-url", default="https://github.com/Un80/fraud-detection-ml-system")
+    p.add_argument(
+        "--repo-url", default="https://github.com/Un80/fraud-detection-ml-system"
+    )
     args = p.parse_args(argv)
-    out = REP / f"MLME_Assignment_{args.student_id}_{'_'.join(args.student_name.split())}.pdf"
+    out = (
+        REP
+        / f"MLME_Assignment_{args.student_id}_{'_'.join(args.student_name.split())}.pdf"
+    )
     build(args.student_id, args.student_name, args.repo_url, out)
     print(f"Report written: {out}")
 

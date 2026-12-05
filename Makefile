@@ -6,16 +6,19 @@ REPO_URL ?= https://github.com/Un80/fraud-detection-ml-system
 
 .PHONY: all install data train evaluate test robustness serve benchmark report clean
 
-all: install data train evaluate test robustness report
+all: install data train experiments evaluate test robustness report
 
 install:
-	$(PY) -m pip install -r requirements.txt
+	$(PY) -m pip install -r requirements.lock
 
 data:
 	$(PY) -m src.generate_data
 
 train:
 	$(PY) -m src.train
+
+experiments:
+	$(PY) -m src.experiments
 
 evaluate:
 	$(PY) -m src.evaluate

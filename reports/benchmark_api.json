@@ -1,18 +1,18 @@
 {
   "mode": "api_sequential",
-  "url": "http://127.0.0.1:18423",
+  "url": "http://127.0.0.1:18457",
   "requests": 1000,
   "warmup_requests": 50,
   "errors": 0,
   "error_rate": 0.0,
   "latency_ms": {
-    "p50": 14.4,
-    "p95": 20.94,
-    "p99": 29.15,
-    "mean": 15.32,
-    "max": 89.04
+    "p50": 15.95,
+    "p95": 21.68,
+    "p99": 33.0,
+    "mean": 16.51,
+    "max": 71.21
   },
-  "throughput_rps": 65.3,
+  "throughput_rps": 60.6,
   "scorers_seen": {
     "model": 1050
   }

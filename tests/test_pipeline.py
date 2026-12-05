@@ -49,7 +49,7 @@ def test_temporal_split_has_no_time_overlap():
 def test_preprocessor_fitted_on_train_only():
     """The scaler mean for a numeric feature must equal the TRAIN mean, not the full-data mean."""
     raw = load_transactions()
-    tr, va, te = temporal_split(raw)
+    tr, _va, _te = temporal_split(raw)
     pre = fit_preprocessor(tr)
     scale = pre.named_transformers_["num"].named_steps["scale"]
     idx = MODEL_FEATURES.index("amount_log")
@@ -73,3 +73,11 @@ def test_fraud_label_is_binary_and_rare():
     raw = load_transactions()
     assert set(raw[TARGET].unique()) <= {0, 1}
     assert raw[TARGET].mean() < 0.01
+
+
+def test_equal_timestamps_cannot_see_each_other():
+    frame = _toy()
+    frame.loc[1, TIME_COL] = frame.loc[0, TIME_COL]
+    result = add_velocity_features(frame)
+    assert result.loc[:1, "txn_count_1h"].eq(0).all()
+    assert result.loc[:1, "seconds_since_last_txn"].isna().all()

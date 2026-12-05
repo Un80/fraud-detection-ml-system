@@ -27,7 +27,7 @@ def test_predict_returns_probability_flag_and_decision():
         r = client.post("/predict", json=PAYLOAD)
         assert r.status_code == 200
         body = r.json()
-        assert 0.0 <= body["fraud_probability"] <= 1.0
+        assert 0.0 <= body["risk_score"] <= 1.0
         assert body["fraud_flag"] in (0, 1)
         assert body["decision"] in ("approve", "step_up_verification", "flag_for_review")
         assert body["scorer"] == "model"
@@ -81,5 +81,5 @@ def test_batch_cli_isolates_invalid_rows(tmp_path):
     res = pd.read_csv(out)
     assert summary["scored"] == 2 and summary["invalid"] == 1
     assert res.loc[res.transaction_id == "BAD1", "status"].item() == "invalid"
-    probs = res.loc[res.status == "ok", "fraud_probability"].to_numpy()
+    probs = res.loc[res.status == "ok", "risk_score"].to_numpy()
     assert np.all((probs >= 0) & (probs <= 1))

@@ -1,18 +1,20 @@
 # Card Fraud Detection: Mini Production ML System (Option B)
 
-**Student:** Tanu Kumari  |  **Roll no.:** 2025em1200069  |  **Course:** ML Model Engineering, WILP
+**Student:** Tanu Kumari  |  **Roll no.:** 2025em1200069  |  **Course:** Machine Learning Model Engineering
 
 An end-to-end system for real-time card-transaction fraud detection: leak-free temporal
 preprocessing, cost-sensitive class-weighted models, serialized artifacts, a validated FastAPI
 online service, a batch CLI, latency and throughput profiling, robustness tests, PSI/KS drift
 monitoring and a three-tier scoring policy.
 
-Repository: `https://github.com/Un80/fraud-detection-ml-system`
+[![API contract](https://img.shields.io/badge/API-FastAPI%20OpenAPI-00776B)](serving/schemas.py)
 
-## 1. Quickstart (Python 3.12)
+Repository: https://github.com/Un80/fraud-detection-ml-system
+
+## 1. Quickstart (Python 3.12.16, Linux)
 ```bash
 python -m venv .venv && source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+pip install -r requirements.lock
 make data        # generate the dataset        -> data/raw/transactions.csv
 make train       # fit models, select champion -> artifacts/
 make evaluate    # test metrics, plots, drift  -> reports/
@@ -36,7 +38,7 @@ computes (`txn_count_1h`, `txn_count_24h`, `amount_mean_30d`, `seconds_since_las
 requests return HTTP 422 naming the field. Scoring failures return HTTP 200 from a fallback tier,
 and the response says which tier answered.
 
-Response fields: `fraud_probability`, `fraud_flag` (0/1), `decision`
+Response fields: `risk_score`, `fraud_flag` (0/1), `decision`
 (`approve`, `step_up_verification`, `flag_for_review`), `threshold`, `scorer`, `model_version`,
 `warnings`.
 
@@ -46,15 +48,28 @@ Generate the example CSV once with `python -m serving.benchmark --mode batch` af
 python -m serving.predict_batch --input data/processed/test_transactions.csv \
     --output outputs/scored_transactions.csv --log-file logs/batch.log
 ```
-Output columns: `transaction_id, fraud_probability, fraud_flag, decision, scorer, status, error`.
+Output columns: `transaction_id, risk_score, fraud_flag, decision, scorer, status, error`.
 Invalid rows are kept, with `status=invalid` and the reason. Each run logs its status and
 records/second.
+
+## Results on the synthetic temporal holdout
+
+| Method | Test average precision | Recall | Cost per 1,000 |
+|---|---:|---:|---:|
+| Constant prior | 0.0055 | 0.000 | 818.52 |
+| Rule fallback | 0.0509 | 0.297 | 899.48 |
+| Weighted logistic | 0.1929 | 0.319 | 673.20 |
+
+The response field `risk_score` is a ranking score. The separate validation-fitted Platt mapping is an offline experiment.
+Run `python -m src.experiments` after training for the cost sweep, weekly prevalence, whole-day bootstrap, calibration, class-weight ablation and controlled drift tests.
+The synthetic generator supports reproducible sequential card histories and injected changes. Real transaction performance requires independent validation.
 
 ## 4. Benchmarks
 ```bash
 uvicorn serving.app:app --port 8000 &          # start the server first
 python -m serving.benchmark --mode api --requests 1000   # p50 / p95 / p99 -> reports/benchmark_api.json
-python -m serving.benchmark --mode batch                 # records/sec      -> reports/benchmark_batch.json
+python -m serving.benchmark --mode batch                 # records/sec
+python -m serving.load_test                             # 10, 25, 50 concurrent clients
 ```
 
 ## 5. Layout

@@ -7,7 +7,7 @@
       "note": "baseline request",
       "scorer": "model",
       "decision": "step_up_verification",
-      "fraud_probability": 0.9621,
+      "risk_score": 0.9621,
       "warnings": []
     },
     {
@@ -17,7 +17,7 @@
       "note": "imputed with median",
       "scorer": "model",
       "decision": "step_up_verification",
-      "fraud_probability": 0.9393,
+      "risk_score": 0.9393,
       "warnings": [
         "account_age_days missing; imputed with training median"
       ]
@@ -29,7 +29,7 @@
       "note": "first 30 days of a card: history features missing",
       "scorer": "model",
       "decision": "step_up_verification",
-      "fraud_probability": 0.9592,
+      "risk_score": 0.9592,
       "warnings": [
         "no 30-day history (new card); ratio feature imputed",
         "no previous transaction; gap feature imputed"
@@ -42,7 +42,7 @@
       "note": "category never seen in training: all-zero encoding",
       "scorer": "model",
       "decision": "approve",
-      "fraud_probability": 0.9165,
+      "risk_score": 0.9165,
       "warnings": [
         "unseen merchant_category; encoded as all-zero"
       ]
@@ -54,7 +54,7 @@
       "note": "treated as unknown",
       "scorer": "model",
       "decision": "approve",
-      "fraud_probability": 0.9165,
+      "risk_score": 0.9165,
       "warnings": [
         "merchant_category missing; treated as unknown"
       ]
@@ -66,7 +66,7 @@
       "note": "valid but above training 99.9th percentile",
       "scorer": "model",
       "decision": "step_up_verification",
-      "fraud_probability": 0.9999,
+      "risk_score": 0.9999,
       "warnings": [
         "amount above training 99.9th percentile"
       ]
@@ -140,7 +140,7 @@
       "status_code": 200,
       "scorer": "fallback_heuristic",
       "decision": "approve",
-      "fraud_probability": 0.1,
+      "risk_score": 0.1,
       "note": "ML scorer raises; rule engine answers"
     },
     {

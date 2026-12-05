@@ -6,3 +6,5 @@ logs/*.log
 data/processed/*.csv
 data/raw/*.csv
 outputs/
+
+.ruff_cache/

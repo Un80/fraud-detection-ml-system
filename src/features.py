@@ -39,11 +39,11 @@ def add_velocity_features(df: pd.DataFrame) -> pd.DataFrame:
            ["txn_count_1h", "txn_count_24h", "amount_mean_30d", "seconds_since_last_txn"]}
     pos_of = {idx: p for p, idx in enumerate(out.index)}
     groups = work.groupby(CUSTOMER_COL, sort=False).indices
-    for _, local in groups.items():
+    for local in groups.values():
         rows = work.index[local]
         t = pd.to_datetime(work[TIME_COL].iloc[local]).values.astype("datetime64[s]").astype(np.int64)
         a = work["amount"].iloc[local].to_numpy(dtype=float)
-        i = np.arange(len(t))
+        i = np.searchsorted(t, t, side="left")
         cs = np.concatenate([[0.0], np.cumsum(a)])
         lo1 = np.searchsorted(t, t - HOUR, side="left")
         lo24 = np.searchsorted(t, t - DAY, side="left")
@@ -51,7 +51,7 @@ def add_velocity_features(df: pd.DataFrame) -> pd.DataFrame:
         c1, c24, c30 = i - lo1, i - lo24, i - lo30
         s30 = cs[i] - cs[lo30]
         mean30 = np.where(c30 > 0, s30 / np.maximum(c30, 1), np.nan)
-        gap = np.concatenate([[np.nan], np.diff(t).astype(float)])
+        gap = np.where(i > 0, t - t[np.maximum(i - 1, 0)], np.nan)
         for name, vals in [("txn_count_1h", c1.astype(float)), ("txn_count_24h", c24.astype(float)),
                            ("amount_mean_30d", mean30), ("seconds_since_last_txn", gap)]:
             for k, idx in enumerate(rows):

@@ -17,7 +17,13 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from serving.inference import FraudScorer
-from serving.schemas import BatchRequest, BatchResponse, FraudResponse, HealthResponse, TransactionRequest
+from serving.schemas import (
+    BatchRequest,
+    BatchResponse,
+    FraudResponse,
+    HealthResponse,
+    TransactionRequest,
+)
 from src import config
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -34,7 +40,7 @@ RECENT_MS: deque = deque(maxlen=2000)
 async def lifespan(app: FastAPI):
     try:
         scorer.load()
-    except Exception as exc:  # service still starts: /health reports degraded, fallbacks answer
+    except Exception as exc:  # noqa: BLE001 - service still starts: /health reports degraded, fallbacks answer
         log.error("Artifacts could not be loaded: %s", exc)
     yield
 
@@ -91,7 +97,7 @@ def _score(records: list[TransactionRequest]):
     for i, tid in enumerate(df["transaction_id"]):
         preds.append(FraudResponse(
             transaction_id=tid,
-            fraud_probability=float(min(max(proba[i], 0.0), 1.0)),
+            risk_score=float(min(max(proba[i], 0.0), 1.0)),
             fraud_flag=int(flags[i]),
             decision=str(decisions[i]),
             threshold=thr,
